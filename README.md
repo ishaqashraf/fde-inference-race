@@ -148,3 +148,31 @@ ollama pull qwen3:8b
 | `make_charts.py` | Builds the charts in `charts/` from `results.csv` |
 | `results.csv` | Every measured request from Groq, OpenRouter and the laptop (plus one summary row per job run) |
 | `.env.example` | Settings template for Groq (OpenRouter shown as an alternative); the real `.env` with keys is not in the repo |
+
+---
+
+## Hand-in sheet (exercise format)
+
+Models raced: cloud **`qwen/qwen3.8-27b` on Groq (free tier)**, local **`qwen3:8b` on Ollama** on **MacBook Pro, Apple M1 Max GPU (Metal), 32 GB unified memory**.
+
+| Measure | Cloud, short (~800) | Cloud, long (~5k) | Local, short (~800) | Local, long (~5k) |
+|---|---|---|---|---|
+| TTFT median (s) | 0.13 | 0.49 | 2.24 | 15.94 |
+| TTFT P90 (s) | 0.13 | 0.64 | 2.38 | 16.13 |
+| Decode speed median (tok/s) | 520 | 527 | 36.6 | 32.1 |
+| Time to full answer, median (s) | 0.38 | 0.71 | 4.64 | 18.16 |
+| Prompt tokens actually seen | 805 | 5,172 | 788 | 5,016 |
+
+| Measure | Cloud | Local |
+|---|---|---|
+| Warm TTFT, runs 1–4 vs run 0 (s) | 0.53 vs 0.50 | 0.04 vs 15.03 |
+| Cached tokens reported | none reported | not reported by Ollama (TTFT drop shows KV-cache reuse) |
+| 20-ticket job, one at a time (s) | 114.0 | 84.8 |
+| 20-ticket job, 4 at once (s) | 137.6 | 83.4 (default 1 slot) · 66.2 (`OLLAMA_NUM_PARALLEL=4`) |
+| Tickets per minute, 4 at once | 8.7 (free-tier 8,000 tokens/min limit) | 14.4 (1 slot) · 18.1 (4 slots) |
+
+**Task 4 (picked: concurrency 8 and 16 on local):** with 1 slot, TTFT per ticket climbs from 2.5 s (1 at a time) to 14.7 s (4), 32.0 s (8) and 45.5 s (16) while throughput stays at ~14 tickets/min, because requests only queue; with 4 slots TTFT stays at 2.6 s up to 4 at once and climbs again at 8 (15.8 s).
+
+1. **Only TTFT grew** (local 2.2 s → 15.9 s, cloud 0.13 s → 0.49 s), because prefill must process every prompt token before the first output token, while decode produces one token at a time from the cached prompt and stayed flat (~32–37 tok/s local, ~520 tok/s cloud).
+2. **Ship the cloud model (Groq) and promise TTFT under 1 s at P90** for prompts up to ~5k tokens (measured P90: 0.64 s, vs 16 s on the laptop), on a paid tier because the free tier's limits can't carry live traffic.
+3. **On free tiers the laptop wins:** at 18.1 tickets/min, 10,000 tickets take ≈ 552 min (~9.2 h), versus ~100 days on free Groq (8.7 tickets/min, ~100 requests/day); for a client I'd ship Groq on a paid tier, where ~9M tokens at ~150k tokens/min finishes in about an hour.
