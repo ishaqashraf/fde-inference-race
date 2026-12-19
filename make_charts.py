@@ -60,30 +60,48 @@ ax.legend()
 fig.tight_layout()
 fig.savefig(OUT / "task2_warm.png", dpi=140)
 
-# 3. Task 3 + 4: local job throughput by concurrency
-j = d[(d.task == "job_summary") & (d.side == "local")].copy()
-j = j.drop_duplicates(subset=["mode", "concurrency"], keep="last").sort_values("concurrency")
-fig, ax = plt.subplots(figsize=(8, 4.4))
-names = ["1 at a time" if c == 1 else f"{c} at once" for c in j.concurrency]
-bars = ax.bar(names, j.tickets_per_min, color=LOCAL)
-label_bars(ax, bars, "{:.1f}")
+# 3. Task 3 + 4: local job, Ollama with 1 request slot vs 4 parallel slots.
+# Runs from 13:56 on 19 Dec used a second Ollama server started with OLLAMA_NUM_PARALLEL=4.
+PARALLEL_FROM = "2026-12-19T13:56"
+loc = d[d.side == "local"].copy()
+loc["slots"] = loc.timestamp.ge(PARALLEL_FROM).map({True: "4 slots (OLLAMA_NUM_PARALLEL=4)", False: "1 slot (default)"})
+SLOT_COLORS = {"1 slot (default)": "#c9c9c9", "4 slots (OLLAMA_NUM_PARALLEL=4)": LOCAL}
+
+j = loc[loc.task == "job_summary"].drop_duplicates(subset=["slots", "concurrency"], keep="last")
+jr = loc[loc.task == "job"]
+g = jr.groupby(["slots", "concurrency"]).agg(ttft=("ttft_s", "median"), total=("total_s", "median")).reset_index()
+
+
+def grouped(ax, df, col, fmt):
+    concs = sorted(df.concurrency.unique())
+    w = 0.38
+    for i, (slot, color) in enumerate(SLOT_COLORS.items()):
+        v = df[df.slots == slot].set_index("concurrency")[col]
+        xs = [k + (i - 0.5) * w for k in range(len(concs)) if c_in(v, concs[k])]
+        ys = [v[c] for c in concs if c in v.index]
+        label_bars(ax, ax.bar(xs, ys, w, color=color, label=slot), fmt)
+    ax.set_xticks(range(len(concs)), ["1 at a time" if c == 1 else f"{c} at once" for c in concs])
+    ax.legend(fontsize=9)
+
+
+def c_in(v, c):
+    return c in v.index
+
+
+fig, ax = plt.subplots(figsize=(9, 4.6))
+grouped(ax, j, "tickets_per_min", "{:.1f}")
 ax.set_ylabel("tickets per minute")
 ax.set_title("Tasks 3 and 4: 20-ticket job on the laptop (qwen3:8b)")
 fig.tight_layout()
 fig.savefig(OUT / "task3_job_local.png", dpi=140)
 
-# 3b. local TTFT by concurrency
-jr = d[(d.task == "job") & (d.side == "local")]
-g = jr.groupby("concurrency").agg(ttft=("ttft_s", "median"), total=("total_s", "median"))
-fig, ax = plt.subplots(figsize=(8, 4.4))
-bars = ax.bar([str(c) for c in g.index], g.ttft, color=LOCAL)
-label_bars(ax, bars)
-ax.set_xlabel("requests in flight at once")
+fig, ax = plt.subplots(figsize=(9, 4.6))
+grouped(ax, g, "ttft", "{:.2f}")
 ax.set_ylabel("median TTFT per ticket (s)")
-ax.set_title("Task 4: TTFT climbs as requests queue on one GPU")
+ax.set_title("Task 4: TTFT as more requests are in flight")
 fig.tight_layout()
 fig.savefig(OUT / "task4_concurrency_ttft.png", dpi=140)
 
 print("Saved:", ", ".join(p.name for p in sorted(OUT.glob("*.png"))))
-print(j[["mode", "concurrency", "wall_s", "tickets_per_min"]].round(1).to_string(index=False))
-print(g.round(2).to_string())
+print(j[["slots", "mode", "concurrency", "wall_s", "tickets_per_min"]].round(1).to_string(index=False))
+print(g.round(2).to_string(index=False))

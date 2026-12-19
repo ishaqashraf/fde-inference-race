@@ -35,7 +35,7 @@ flowchart LR
 | TTFT, long prompt | **1.10 s** | 16.07 s | Cloud, 15× |
 | Decode speed | **~110–117 tok/s** | ~32–36 tok/s | Cloud, ~3.3× |
 | TTFT when the prompt repeats (warm) | 0.56 s | **0.04 s** | Local, by far |
-| 20-ticket batch | not measured: free daily cap hit | 14.4 tickets/min | n/a |
+| 20-ticket batch | not measured: free daily cap hit | 14.4 tickets/min (1 slot) → **18.1** (4 slots) | n/a |
 
 ---
 
@@ -75,28 +75,28 @@ flowchart LR
 | Measure | Cloud | Local |
 |---|---|---|
 | 20-ticket job, one at a time (s) | ~30 *(estimate: 20 × 1.51 s median from Task 1)* | 84.8 |
-| 20-ticket job, 4 at once (s) | not measured | 83.4 |
-| Tickets per minute, 4 at once | not measured | **14.4** |
+| 20-ticket job, 4 at once (s) | not measured | 83.4 (1 slot) · **66.2** (4 slots) |
+| Tickets per minute, 4 at once | not measured | 14.4 (1 slot) · **18.1** (4 slots) |
 
 **Why the cloud column is missing:** the free OpenRouter tier allows **50 requests per day**. Tasks 1 and 2 plus smoke tests used them up, and the job run got `429 Rate limit exceeded: free-models-per-day`. That is a finding in itself: a free cloud tier can't run even a 40-request batch.
 
-**Local didn't get 4× faster.** 4 at once took the same time as 1 at a time, because this Ollama ran with one request slot (`OLLAMA_NUM_PARALLEL` not set), so the requests just queued.
+**Local didn't get 4× faster.** With Ollama's default single request slot (`OLLAMA_NUM_PARALLEL` not set), 4 at once took the same time as 1 at a time: the requests just queued. I then started a second Ollama server with `OLLAMA_NUM_PARALLEL=4` and re-ran the job. 4 at once got **26% faster** (83.4 s → 66.2 s), not 4×: each request's decode slowed from ~35 to ~7 tok/s because the four share one GPU. The laptop has one GPU's worth of memory bandwidth; batching only recovers the time it would otherwise leave idle. The cloud provider batches across thousands of users on many GPUs, which is why it should scale close to linearly (not measurable today because of the daily cap).
 
 ## Task 4: push it (concurrency 8 and 16 on local)
 
-`python race.py --task job --only local --concurrency 8` (then 16)
+`python race.py --task job --only local --concurrency 8` (then 16), first with the default single slot, then again with `OLLAMA_NUM_PARALLEL=4`.
 
-| | TTFT per ticket (median) | Throughput |
-|---|---|---|
-| 1 at a time | 2.46 s | 13.5 tickets/min |
-| 4 at once | 14.65 s | 14.4 tickets/min |
-| 8 at once | 31.98 s | 13.7 tickets/min |
-| 16 at once | **45.47 s** | 13.3 tickets/min |
+| Requests in flight | TTFT per ticket, 1 slot | TTFT per ticket, 4 slots | Throughput, 1 slot | Throughput, 4 slots |
+|---|---|---|---|---|
+| 1 at a time | 2.46 s | 2.36 s | 13.5 tickets/min | 13.7 tickets/min |
+| 4 at once | 14.65 s | **2.55 s** | 14.4 tickets/min | **18.1 tickets/min** |
+| 8 at once | 31.98 s | 15.83 s | 13.7 tickets/min | 17.7 tickets/min |
+| 16 at once | **45.47 s** | not run | 13.3 tickets/min | not run |
 
 ![Task 4](charts/task4_concurrency_ttft.png)
 ![Task 3 and 4 throughput](charts/task3_job_local.png)
 
-**TTFT starts climbing at 4 at once, and keeps climbing.** Throughput stays flat at ~14 tickets/min. With one slot the GPU serves one request at a time, so extra requests only wait in a queue: each ticket's TTFT becomes its wait plus its own prefill. Concurrency without batching adds latency, not throughput. The fix is batching: `OLLAMA_NUM_PARALLEL=4` on Ollama, or vLLM with continuous batching on an NVIDIA GPU in production.
+**TTFT climbs as soon as requests outnumber the server's slots.** With 1 slot it climbs from 4 at once (14.7 s) to 16 at once (45.5 s) while throughput stays flat at ~14 tickets/min: extra requests only wait in a queue, so each ticket's TTFT becomes its wait plus its own prefill. With 4 slots, 4 at once keeps TTFT at 2.6 s, but at 8 at once it climbs again (15.8 s) because requests 5–8 queue behind the 4 slots. Concurrency beyond your slots adds latency, not throughput. In production you'd use a server built for batching (vLLM with continuous batching on NVIDIA GPUs) and cap in-flight requests at what keeps TTFT inside the target.
 
 ---
 
@@ -109,7 +109,7 @@ Only TTFT grew (local 2.4 s → 16.1 s, cloud 0.7 s → 1.1 s), because prefill 
 The cloud model: its P90 TTFT was 1.19 s even with a 5,000-token context (vs 16 s on the laptop), so I would promise the client **TTFT under 1.5 s at P90** for prompts up to ~5k tokens, measured from the client's region, on a paid tier (the free tier's 50 requests/day and shared queue can't carry live traffic).
 
 **3. For an overnight batch of 10,000 tickets, which would you ship, and how long would it take?**
-At the measured **14.4 tickets/min**, the laptop needs 10,000 ÷ 14.4 ≈ **694 min (~11.6 hours)**, which just about fits one night with no margin. So I would ship the cloud model on a paid tier: at the ~40 tickets/min one-at-a-time rate estimated from Task 1 that is ~4 hours, and with 4–8 parallel requests well under an hour, for a few cents of tokens.
+Even tuned with 4 parallel slots, the laptop's best measured rate is **18.1 tickets/min**, so 10,000 ÷ 18.1 ≈ **552 min (~9.2 hours)**: it barely fits one night, with no margin for retries and the laptop tied up. So I would ship the cloud model on a paid tier: at the ~40 tickets/min one-at-a-time rate estimated from Task 1 that is ~4 hours, and with parallel requests well under an hour, for a few cents of tokens (the free tier's 50 requests/day would take 200 days).
 
 ---
 
