@@ -257,6 +257,11 @@ async def call_local(http: httpx.AsyncClient, messages):
 
 def _cloud_extra():
     eff = CLOUD_REASONING_EFFORT
+    if "groq.com" in CLOUD_BASE_URL:
+        # Groq uses the OpenAI-style reasoning_effort and rejects OpenRouter's "reasoning" object
+        if _is_off(eff):
+            return {"reasoning_effort": "none"}
+        return {} if eff in ("", "default", "true", "on", "yes") else {"reasoning_effort": eff}
     if _is_off(eff):
         return {"reasoning": {"enabled": False}}
     if eff in ("", "default"):
