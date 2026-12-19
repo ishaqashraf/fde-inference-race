@@ -1,0 +1,5 @@
+openai
+pandas
+matplotlib
+python-dotenv
+httpx
